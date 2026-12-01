@@ -63,6 +63,11 @@ public class CartEntity {
 		return updatedAt;
 	}
 
+	public void markSubmitted(Instant now) {
+		status = CartStatus.SUBMITTED;
+		updatedAt = now;
+	}
+
 	public void touch(Instant now) {
 		updatedAt = now;
 	}

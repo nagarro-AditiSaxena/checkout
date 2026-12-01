@@ -18,4 +18,8 @@ public interface CartRepository extends JpaRepository<CartEntity, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select c from CartEntity c where c.user.id = :userId and c.status = :status")
 	Optional<CartEntity> lockByUserIdAndStatus(@Param("userId") UUID userId, @Param("status") CartStatus status);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select c from CartEntity c where c.id = :cartId and c.user.id = :userId")
+	Optional<CartEntity> lockByIdAndUserId(@Param("cartId") UUID cartId, @Param("userId") UUID userId);
 }
