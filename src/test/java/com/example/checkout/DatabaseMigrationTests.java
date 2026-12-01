@@ -30,6 +30,7 @@ class DatabaseMigrationTests {
 		registry.add("spring.datasource.url", postgres::getJdbcUrl);
 		registry.add("spring.datasource.username", postgres::getUsername);
 		registry.add("spring.datasource.password", postgres::getPassword);
+		registry.add("security.jwt.secret", () -> "test-only-secret-never-used-outside-tests-123456");
 	}
 
 	@Test
