@@ -96,7 +96,7 @@ Send the token in the `Authorization: Bearer <token>` header.
 | `GET /api/cart` | Return the user's active cart. Return an empty cart view if no cart exists. Do not create a database row for this read. |
 | `PUT /api/cart/items/{sku}` | Add an item or set its quantity. Reject zero and negative quantities. |
 | `DELETE /api/cart/items/{sku}` | Remove the item from the user's cart. |
-| `POST /api/checkouts` | Submit a non-empty active cart. Create a checkout session. Return the existing session if the user repeats the request. |
+| `POST /api/checkouts` | Request body: `{"cartId":"<cart-uuid>"}`. Submit that non-empty active cart. Return the same session when the user retries with the same `cartId`. |
 | `GET /api/checkouts/{id}` | Return the session to its owner. Do not show another user's session. |
 
 Use one error format for invalid input, duplicate email, login failure, invalid token, missing data, and invalid state.
@@ -139,10 +139,11 @@ Other services own those actions.
 Create a new active cart when the user next changes the cart.
 
 Make checkout submission safe to repeat:
-1. Lock the active cart row.
-2. Check the cart state.
-3. If the cart is already submitted, return its existing checkout session.
-4. If the cart is active, check that it has items.
+The client gets `cartId` from `GET /api/cart` and sends it in the request body.
+1. Lock the signed-in user's row.
+2. Lock the cart identified by `cartId`. Check that it belongs to the signed-in user.
+3. If the cart already has a checkout session, return that session.
+4. Check that the cart is active and has items.
 5. Create the checkout session and item records.
 6. Mark the cart as submitted.
 7. Save the event to the outbox.
@@ -243,7 +244,7 @@ Add those parts after the team selects an event transport.
 26. Test valid, missing, invalid, and expired JWTs.
 27. Test that one user cannot read or change another user's cart or checkout.
 28. Test concurrent cart creation. Confirm that one user has only one active cart.
-29. Test checkout retry. Confirm that both requests return the same session.
+29. Retry checkout with the same `cartId`. Confirm that both requests return the same session.
 30. Test checkout rollback. Confirm that the database does not keep a checkout or outbox event.
 31. Test successful checkout. Confirm that the checkout and event both exist.
 32. Use PostgreSQL Testcontainers for database tests.
@@ -263,7 +264,7 @@ The work is complete when:
 - Protected routes reject invalid or expired JWTs.
 - Each user can only read and change their own data.
 - Concurrent requests do not create two active carts.
-- Repeated checkout requests return the same session.
+- Repeated checkout requests with the same `cartId` return the same session.
 - Checkout and its outbox event save or fail together.
 - The event has version 1 and the agreed fields.
 - Docker Compose starts only Checkout and PostgreSQL.

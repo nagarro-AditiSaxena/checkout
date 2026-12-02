@@ -52,7 +52,7 @@ All routes except registration and login require `Authorization: Bearer <token>`
 | `GET /api/cart` | Return the authenticated user's active cart, or an empty representation if none exists. Do not create a database row on read. |
 | `PUT /api/cart/items/{sku}` | Add an item or set its quantity. Quantity must be positive. |
 | `DELETE /api/cart/items/{sku}` | Remove an item from the authenticated user's cart. |
-| `POST /api/checkouts` | Submit a non-empty active cart and create a local checkout session. Repeating the request for the same submitted cart returns the same session. |
+| `POST /api/checkouts` | Request body: `{"cartId":"<cart-uuid>"}`. Submit that non-empty active cart only if it belongs to the authenticated user. Reuse the same `cartId` on retry to receive the same session. |
 | `GET /api/checkouts/{id}` | Return the checkout session only to its owner. Do not reveal another user's session. |
 
 Use consistent error responses for invalid input, duplicate email, authentication failure, missing data, and invalid state. Checkout reads and writes are always scoped to the authenticated user.
@@ -78,7 +78,7 @@ Serialize first-cart creation by locking the user's database row while checking 
 
 ### Checkout retry behavior
 
-`POST /api/checkouts` is idempotent for a cart: after the first successful submission, another request by that owner returns the existing checkout session. Lock the cart row before checking its state; a concurrent request waits, then reads and returns the session created by the first request. The unique source-cart constraint is a final safeguard. Test a retry after the first response is lost and two simultaneous submissions.
+The client gets `cartId` from `GET /api/cart` and includes it in the `POST /api/checkouts` request body. The endpoint is idempotent for that cart: after the first successful submission, another request by that owner with the same `cartId` returns the existing checkout session. Lock the cart row before checking its state; a concurrent request waits, then reads and returns the session created by the first request. The unique source-cart constraint is a final safeguard. Test a retry after the first response is lost with the same `cartId` and two simultaneous submissions for that cart.
 
 Cart state: `ACTIVE` → `SUBMITTED`. Checkout session state: `SUBMITTED`. Do not add `PAID`, `FULFILLED`, or `ORDERED`; those imply work outside Checkout. Create a new active cart on the customer's next cart write.
 
