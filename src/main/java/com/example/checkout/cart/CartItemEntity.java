@@ -41,6 +41,10 @@ public class CartItemEntity {
 		return sku;
 	}
 
+	public CartEntity getCart() {
+		return cart;
+	}
+
 	public int getQuantity() {
 		return quantity;
 	}

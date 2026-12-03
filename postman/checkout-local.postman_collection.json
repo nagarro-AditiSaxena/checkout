@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "5f2ea0b5-c7b5-48c8-9d8c-5f5a67ac147b",
     "name": "Checkout Service - Local",
-    "description": "Local API test flow for the Checkout service. Start the service at http://localhost:8081 first. Run Register, or Login if the email already exists. The collection saves the access token, cart ID, and checkout ID for later requests. Run Remove Cart Item only when you want to test removal from an active cart; do not run it before submitting the cart.",
+    "description": "Local API test flow for the Checkout service. Start the service at http://localhost:8081 first. Run Register, or Login if the email already exists. The collection saves the access token, cart ID, and checkout ID for later requests. Cart history includes submitted carts; cart mutations affect only the active cart.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -170,7 +170,7 @@
           }
         },
         "url": "{{baseUrl}}/api/cart/items/{{sku}}",
-        "description": "Creates the active cart if needed, then adds or updates this SKU. Saves the returned cart ID."
+        "description": "Creates the active cart if needed, then sets this SKU to the supplied exact quantity. Saves the returned cart ID."
       },
       "event": [
         {
@@ -266,6 +266,118 @@
         "url": "{{baseUrl}}/api/cart/items/{{sku}}",
         "description": "Run this against an active cart to test removal. Do not run before Submit checkout if you want to submit the item."
       }
+    },
+    {
+      "name": "8. List carts and history",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/carts?page=0&size=20",
+        "description": "Returns this user's carts, including ACTIVE and SUBMITTED carts, with each cart's item lines and status."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Cart history returns 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code === 200) {",
+              "  const body = pm.response.json();",
+              "  pm.test('Cart history is paginated', function () { pm.expect(body.carts).to.be.an('array'); pm.expect(body).to.have.property('totalElements'); });",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Get cart by ID",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/carts/{{cartId}}",
+        "description": "Returns an owned ACTIVE or SUBMITTED cart, including its item lines. After Submit checkout, this retrieves the submitted cart saved earlier in the flow."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Cart detail returns 200', function () { pm.response.to.have.status(200); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Optional. Increment active cart item",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/cart/items/{{sku}}/increment",
+        "description": "Adds one to this SKU in the active cart, creating a new active cart and a quantity-one line if needed. Does not change submitted carts."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Increment returns 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code === 200) {",
+              "  const body = pm.response.json();",
+              "  if (body.id) pm.collectionVariables.set('cartId', body.id);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Optional. Decrement active cart item",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/api/cart/items/{{sku}}/decrement",
+        "description": "Subtracts one from this SKU in the active cart. Removes its line at quantity one; submitted carts are not changed."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Decrement returns 200', function () { pm.response.to.have.status(200); });",
+              "if (pm.response.code === 200) {",
+              "  const body = pm.response.json();",
+              "  if (body.id) pm.collectionVariables.set('cartId', body.id);",
+              "}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Optional. Clear active cart",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": "{{baseUrl}}/api/cart/items",
+        "description": "Removes every line from the active cart only. Keeps the cart record and never changes submitted carts."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Clear active cart returns 204', function () { pm.response.to.have.status(204); });"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

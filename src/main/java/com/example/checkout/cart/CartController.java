@@ -8,6 +8,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -34,6 +35,22 @@ public class CartController {
 	public CartView setItem(@AuthenticationPrincipal Jwt jwt, @PathVariable String sku,
 			@Valid @RequestBody SetCartItemRequest request) {
 		return carts.setItem(userId(jwt), sku, request.quantity());
+	}
+
+	@PostMapping("/items/{sku}/increment")
+	public CartView incrementItem(@AuthenticationPrincipal Jwt jwt, @PathVariable String sku) {
+		return carts.incrementItem(userId(jwt), sku);
+	}
+
+	@PostMapping("/items/{sku}/decrement")
+	public CartView decrementItem(@AuthenticationPrincipal Jwt jwt, @PathVariable String sku) {
+		return carts.decrementItem(userId(jwt), sku);
+	}
+
+	@DeleteMapping("/items")
+	public ResponseEntity<Void> clearItems(@AuthenticationPrincipal Jwt jwt) {
+		carts.clearItems(userId(jwt));
+		return ResponseEntity.noContent().build();
 	}
 
 	@DeleteMapping("/items/{sku}")

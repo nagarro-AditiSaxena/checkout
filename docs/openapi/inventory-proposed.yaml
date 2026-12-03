@@ -1,0 +1,636 @@
+openapi: 3.1.0
+info:
+  title: Inventory Service API
+  version: 1.0.0
+  summary: Proposed contract for a future Inventory service.
+  description: >-
+    PROPOSED — this API is not implemented by the current Checkout repository.
+    It is an internal service-to-service contract, not a shopper-facing API. Availability
+    reads are informational; only a successful reservation holds stock. Reservations
+    are atomic across all requested SKUs, have an Inventory-owned expiry time, and must
+    be committed or released by the caller's order workflow. The Checkout service must
+    coordinate cross-service failures with retries and compensation; a database
+    transaction cannot atomically cover both services. Authentication issuer,
+    deployment hostname, reservation TTL, and operational limits must be agreed before
+    implementation.
+servers:
+  - url: http://localhost:8082
+    description: Suggested local address only; no Inventory service currently runs here.
+tags:
+  - name: Availability
+  - name: Reservations
+  - name: Stock administration
+security:
+  - serviceBearer: []
+paths:
+  /internal/v1/availability/{sku}:
+    get:
+      tags: [Availability]
+      summary: Get availability for one SKU
+      description: >-
+        Returns the current sellable quantity for a SKU at a location. This value is
+        advisory and can change immediately; use POST /internal/v1/reservations to hold
+        inventory. A recognized SKU and location with no stock record returns quantity 0.
+      operationId: getAvailability
+      parameters:
+        - $ref: '#/components/parameters/Sku'
+        - $ref: '#/components/parameters/LocationId'
+      responses:
+        '200':
+          description: Current availability snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Availability'
+              example:
+                sku: SKU-123
+                locationId: warehouse-east
+                availableQuantity: 7
+                asOf: '2026-12-03T14:00:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: SKU or location is unknown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /internal/v1/availability:batch:
+    post:
+      tags: [Availability]
+      summary: Get availability for multiple SKUs
+      description: Returns one availability result per requested SKU, in request order. Limit 100 unique SKUs per request.
+      operationId: getAvailabilityBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchAvailabilityRequest'
+            example:
+              locationId: warehouse-east
+              skus: [SKU-123, SKU-456]
+      responses:
+        '200':
+          description: Availability snapshot for every requested SKU.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchAvailabilityResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Location or one or more SKUs are unknown. No partial result is returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /internal/v1/reservations:
+    post:
+      tags: [Reservations]
+      summary: Reserve inventory for a checkout flow
+      description: >-
+        Atomically reserves every requested line or none. The service chooses the hold
+        expiry and returns it in expiresAt. Retry with the same Idempotency-Key and the
+        same request body to receive the original result. Reusing the key with a different
+        body returns 409. A reservation is not an order and does not itself authorize payment.
+      operationId: createReservation
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReservationRequest'
+            example:
+              checkoutReference: 718feee2-a902-43e4-8c0c-818ecb81a2b3
+              locationId: warehouse-east
+              items:
+                - sku: SKU-123
+                  quantity: 2
+      responses:
+        '201':
+          description: A new reservation was created.
+          headers:
+            Location:
+              description: URI of the created reservation.
+              schema:
+                type: string
+                format: uri-reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '200':
+          description: Idempotent replay of a previously successful request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Location or one or more SKUs are unknown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Insufficient stock or idempotency key reused with a different request body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationConflict'
+              examples:
+                insufficientStock:
+                  value:
+                    code: insufficient_stock
+                    message: One or more items cannot be reserved in the requested quantities.
+                    items:
+                      - sku: SKU-123
+                        requestedQuantity: 5
+                        availableQuantity: 2
+                idempotencyKeyReused:
+                  value:
+                    code: idempotency_key_reused
+                    message: Idempotency key was already used with a different request.
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /internal/v1/reservations/{reservationId}:
+    parameters:
+      - $ref: '#/components/parameters/ReservationId'
+    get:
+      tags: [Reservations]
+      summary: Get a reservation
+      operationId: getReservation
+      responses:
+        '200':
+          description: Current reservation state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Reservation was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+    delete:
+      tags: [Reservations]
+      summary: Release a reservation
+      description: >-
+        Releases held inventory after a checkout or order workflow is abandoned or fails.
+        Repeating a release returns the current reservation. An expired reservation is
+        returned unchanged; a committed reservation cannot be released.
+      operationId: releaseReservation
+      responses:
+        '200':
+          description: Reservation is released, or is already released or expired.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Reservation was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Committed reservation cannot be released.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /internal/v1/reservations/{reservationId}/commit:
+    parameters:
+      - $ref: '#/components/parameters/ReservationId'
+    post:
+      tags: [Reservations]
+      summary: Commit a reservation
+      description: >-
+        Finalizes a live reservation when the order workflow confirms the sale.
+        Committing an already committed reservation returns its current representation.
+        Released or expired reservations cannot be committed.
+      operationId: commitReservation
+      responses:
+        '200':
+          description: Reservation is committed, or was already committed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Reservation was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Reservation is expired or released and cannot be committed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+  /internal/v1/stock-adjustments:
+    post:
+      tags: [Stock administration]
+      summary: Record an inventory adjustment
+      description: >-
+        Administrative operation for receipts, returns, damage, or corrections. Requires
+        an inventory-operations service identity; the Checkout service must not call it.
+        Adjustments are recorded as auditable deltas, not as arbitrary replacement balances.
+        A negative adjustment that would reduce on-hand stock below currently reserved
+        quantity is rejected. Retries with the same key and body return the original result.
+      operationId: recordStockAdjustment
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentRequest'
+            example:
+              reference: receipt-2026-12-03-001
+              locationId: warehouse-east
+              reason: RECEIPT
+              items:
+                - sku: SKU-123
+                  delta: 20
+      responses:
+        '201':
+          description: Adjustment recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustment'
+        '200':
+          description: Idempotent replay of a previously successful adjustment.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Caller is not authorized for inventory administration.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          description: Location or one or more SKUs are unknown.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '409':
+          description: Adjustment conflicts with reserved stock or the idempotency key was reused with a different body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/UnexpectedError'
+components:
+  securitySchemes:
+    serviceBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >-
+        Proposed service-to-service access token. Token issuer, audience, provisioning,
+        and authorization policy are not yet selected. Do not use a shopper access token.
+  parameters:
+    Sku:
+      name: sku
+      in: path
+      required: true
+      description: Catalog SKU identifier.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+    LocationId:
+      name: locationId
+      in: query
+      required: true
+      description: Inventory location or fulfillment node identifier.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+    ReservationId:
+      name: reservationId
+      in: path
+      required: true
+      description: Inventory reservation UUID.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        Stable caller-generated key for safe retries. Same key and same body replay the
+        original successful result; same key with a different body returns 409.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+  responses:
+    BadRequest:
+      description: Invalid request fields or unsupported values.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: invalid_request
+            message: Check the request fields.
+    Unauthorized:
+      description: Missing or invalid service bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: unauthorized
+            message: Service authentication is required or the token is invalid.
+    Forbidden:
+      description: Caller is authenticated but not allowed to perform this operation.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: forbidden
+            message: Caller is not authorized for this operation.
+    UnexpectedError:
+      description: Unexpected service or dependency failure. Retry only with the same idempotency key for mutating operations.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            code: service_unavailable
+            message: Inventory service is temporarily unavailable.
+  schemas:
+    Availability:
+      type: object
+      required: [sku, locationId, availableQuantity, asOf]
+      properties:
+        sku:
+          type: string
+        locationId:
+          type: string
+        availableQuantity:
+          type: integer
+          minimum: 0
+          description: Sellable quantity after active reservations and safety stock are excluded.
+        asOf:
+          type: string
+          format: date-time
+    BatchAvailabilityRequest:
+      type: object
+      required: [locationId, skus]
+      properties:
+        locationId:
+          type: string
+          minLength: 1
+          maxLength: 100
+        skus:
+          type: array
+          minItems: 1
+          maxItems: 100
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+    BatchAvailabilityResponse:
+      type: object
+      required: [items, asOf]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AvailabilityItem'
+        asOf:
+          type: string
+          format: date-time
+    AvailabilityItem:
+      type: object
+      required: [sku, availableQuantity]
+      properties:
+        sku:
+          type: string
+        availableQuantity:
+          type: integer
+          minimum: 0
+    CreateReservationRequest:
+      type: object
+      required: [checkoutReference, locationId, items]
+      properties:
+        checkoutReference:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable caller reference used to associate the hold with its checkout or order workflow.
+        locationId:
+          type: string
+          minLength: 1
+          maxLength: 100
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Duplicate SKUs are not allowed. The reservation succeeds for every line or none.
+          items:
+            $ref: '#/components/schemas/RequestedItem'
+    RequestedItem:
+      type: object
+      required: [sku, quantity]
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 100
+        quantity:
+          type: integer
+          minimum: 1
+    Reservation:
+      type: object
+      required: [id, checkoutReference, locationId, status, createdAt, expiresAt, items]
+      properties:
+        id:
+          type: string
+          format: uuid
+        checkoutReference:
+          type: string
+        locationId:
+          type: string
+        status:
+          type: string
+          enum: [RESERVED, COMMITTED, RELEASED, EXPIRED]
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: Original hold expiry, retained for audit after a state transition.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReservedItem'
+    ReservedItem:
+      type: object
+      required: [sku, quantity]
+      properties:
+        sku:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+    ReservationConflict:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [insufficient_stock, idempotency_key_reused]
+        message:
+          type: string
+        items:
+          type: array
+          description: Present for insufficient_stock; omitted for idempotency_key_reused.
+          items:
+            $ref: '#/components/schemas/InsufficientStockItem'
+    InsufficientStockItem:
+      type: object
+      required: [sku, requestedQuantity, availableQuantity]
+      properties:
+        sku:
+          type: string
+        requestedQuantity:
+          type: integer
+          minimum: 1
+        availableQuantity:
+          type: integer
+          minimum: 0
+    StockAdjustmentRequest:
+      type: object
+      required: [reference, locationId, reason, items]
+      properties:
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: External receipt, return, or reconciliation reference.
+        locationId:
+          type: string
+          minLength: 1
+          maxLength: 100
+        reason:
+          type: string
+          enum: [RECEIPT, RETURN, DAMAGE, CORRECTION, OTHER]
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/StockAdjustmentItem'
+    StockAdjustmentItem:
+      type: object
+      required: [sku, delta]
+      properties:
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 100
+        delta:
+          type: integer
+          description: Signed change to on-hand stock; zero is invalid.
+          not:
+            const: 0
+    StockAdjustment:
+      type: object
+      required: [adjustmentId, reference, locationId, reason, createdAt, items]
+      properties:
+        adjustmentId:
+          type: string
+          format: uuid
+        reference:
+          type: string
+        locationId:
+          type: string
+        reason:
+          type: string
+          enum: [RECEIPT, RETURN, DAMAGE, CORRECTION, OTHER]
+        createdAt:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdjustedItem'
+    AdjustedItem:
+      type: object
+      required: [sku, delta, onHandAfter]
+      properties:
+        sku:
+          type: string
+        delta:
+          type: integer
+        onHandAfter:
+          type: integer
+          minimum: 0
+    ApiError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
