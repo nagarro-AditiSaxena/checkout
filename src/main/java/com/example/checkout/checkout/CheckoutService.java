@@ -20,8 +20,8 @@ import com.example.checkout.persistence.UserRepository;
 @Service
 public class CheckoutService {
 
-	private static final String EVENT_TYPE = "OrderRequested";
-	private static final int EVENT_VERSION = 1;
+	private static final String EVENT_TYPE = OrderRequested.EVENT_TYPE;
+	private static final int EVENT_VERSION = OrderRequested.SCHEMA_VERSION;
 
 	private final CheckoutSessionRepository sessions;
 	private final CheckoutItemRepository checkoutItems;

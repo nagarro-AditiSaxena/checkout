@@ -11,6 +11,8 @@ public record OrderRequested(
 		UUID checkoutSessionId,
 		UUID customerId,
 		List<OrderItem> items) {
+	public static final String EVENT_TYPE = "OrderRequested";
+	public static final int SCHEMA_VERSION = 1;
 
 	public record OrderItem(String sku, int quantity) {
 	}

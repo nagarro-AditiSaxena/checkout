@@ -38,6 +38,9 @@ public class OutboxEventEntity {
 	@Column(nullable = false, length = 20)
 	private String status;
 
+	@Column(name = "published_at")
+	private Instant publishedAt;
+
 	protected OutboxEventEntity() {
 	}
 
@@ -78,5 +81,14 @@ public class OutboxEventEntity {
 
 	public String getStatus() {
 		return status;
+	}
+
+	public Instant getPublishedAt() {
+		return publishedAt;
+	}
+
+	public void markPublished(Instant publishedAt) {
+		this.status = "PUBLISHED";
+		this.publishedAt = publishedAt;
 	}
 }

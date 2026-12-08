@@ -32,7 +32,7 @@ import com.example.checkout.persistence.UserEntity;
 import com.example.checkout.persistence.UserRepository;
 
 @Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
+@SpringBootTest(properties = "checkout.outbox.publisher.enabled=false")
 class CheckoutFlowIntegrationTests {
 
 	@Container
