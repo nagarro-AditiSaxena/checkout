@@ -3,15 +3,15 @@ package com.example.checkout.checkout;
 import java.util.List;
 import java.util.UUID;
 
-public record CheckoutSessionSubmitted(
+public record OrderRequested(
 		UUID eventId,
 		String eventType,
 		int schemaVersion,
 		String occurredAt,
 		UUID checkoutSessionId,
 		UUID customerId,
-		List<CheckoutEventItem> items) {
+		List<OrderItem> items) {
 
-	public record CheckoutEventItem(String sku, int quantity) {
+	public record OrderItem(String sku, int quantity) {
 	}
 }

@@ -59,12 +59,12 @@ class CheckoutServiceTests {
 		assertEquals(List.of(new CheckoutItemView("SKU-123", 2)), result.items());
 		assertEquals(CartStatus.SUBMITTED, cart.getStatus());
 		verify(outboxEvents).save(org.mockito.ArgumentMatchers.argThat(event ->
-				event.getEventType().equals("CheckoutSessionSubmitted")
+				event.getEventType().equals("OrderRequested")
 						&& event.getSchemaVersion() == 1
 						&& event.getStatus().equals("PENDING")
 						&& event.getPayload().customerId().equals(userId)
 						&& event.getPayload().items().equals(List.of(
-								new CheckoutSessionSubmitted.CheckoutEventItem("SKU-123", 2)))));
+								new OrderRequested.OrderItem("SKU-123", 2)))));
 	}
 
 	@Test
