@@ -20,8 +20,8 @@ import com.example.checkout.persistence.UserRepository;
 @Service
 public class CheckoutService {
 
-	private static final String EVENT_TYPE = "CheckoutSessionSubmitted";
-	private static final int EVENT_VERSION = 1;
+	private static final String EVENT_TYPE = OrderRequested.EVENT_TYPE;
+	private static final int EVENT_VERSION = OrderRequested.SCHEMA_VERSION;
 
 	private final CheckoutSessionRepository sessions;
 	private final CheckoutItemRepository checkoutItems;
@@ -71,9 +71,9 @@ public class CheckoutService {
 		cart.markSubmitted(now);
 
 		UUID eventId = UUID.randomUUID();
-		CheckoutSessionSubmitted payload = new CheckoutSessionSubmitted(eventId, EVENT_TYPE, EVENT_VERSION,
+		OrderRequested payload = new OrderRequested(eventId, EVENT_TYPE, EVENT_VERSION,
 				now.toString(), session.getId(), userId,
-				items.stream().map(item -> new CheckoutSessionSubmitted.CheckoutEventItem(item.getSku(), item.getQuantity()))
+				items.stream().map(item -> new OrderRequested.OrderItem(item.getSku(), item.getQuantity()))
 						.toList());
 		outboxEvents.save(new OutboxEventEntity(eventId, EVENT_TYPE, EVENT_VERSION, session.getId(), payload, now));
 

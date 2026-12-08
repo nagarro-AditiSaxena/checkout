@@ -2,7 +2,7 @@
 
 ## Summary
 
-The main verified gaps are local IDE startup configuration and missing concurrency/API-level tests. Checkout uses an explicit `cartId`; the plans now document that request contract. The pending outbox is intentional for V1; it does not deliver events.
+The main verified gaps are local IDE startup configuration, missing concurrency/API-level tests, and production observability for Kafka delivery. Checkout uses an explicit `cartId`; the plans now document that request contract.
 
 ## 1) Top Risks (Prioritized)
 
@@ -18,7 +18,7 @@ The main verified gaps are local IDE startup configuration and missing concurren
 |-----------|---------------|-------|-----------------|---------------|
 | IDE launch configuration does not document/provide the DB values Compose adds | Local Compose is the documented run mode; the checked-in VS Code launch config still launches the JVM with `.env` | [launch.json](../../.vscode/launch.json), [compose.yaml](../../compose.yaml), [application.properties](../../src/main/resources/application.properties) | Developers may reproduce the datasource startup failure when launching directly | Resolve the [ASK USER] decision below and align launch configuration/documentation |
 | No automated HTTP-level or concurrency suite | Existing tests focus on services and direct database behavior | [CheckoutFlowIntegrationTests.java](../../src/test/java/com/example/checkout/CheckoutFlowIntegrationTests.java), [plan.md](../../plan.md) | Route security/serialization and race behavior are less directly verified | Add tests for the agreed contract and concurrency cases |
-| Outbox has no publisher | Explicitly deferred until an event transport is selected | [plan.md](../../plan.md), [CheckoutService.java](../../src/main/java/com/example/checkout/checkout/CheckoutService.java) | Pending rows are not delivered downstream | Keep downstream delivery out of operational claims until a publisher/transport is implemented |
+| Kafka publisher has no metrics or alerting | Current implementation logs failed publish attempts and retries pending rows, but no production telemetry is configured | [OutboxPollingJob.java](../../src/main/java/com/example/checkout/checkout/OutboxPollingJob.java), [OutboxEventPublisher.java](../../src/main/java/com/example/checkout/checkout/OutboxEventPublisher.java) | A growing pending backlog or repeated broker failures may go unnoticed | Add metrics, alerting, and production Kafka security/topic provisioning in the deployment environment |
 
 ## 3) Security Concerns
 

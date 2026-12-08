@@ -32,7 +32,7 @@ import com.example.checkout.persistence.UserEntity;
 import com.example.checkout.persistence.UserRepository;
 
 @Testcontainers(disabledWithoutDocker = true)
-@SpringBootTest
+@SpringBootTest(properties = "checkout.outbox.publisher.enabled=false")
 class CheckoutFlowIntegrationTests {
 
 	@Container
@@ -87,7 +87,7 @@ class CheckoutFlowIntegrationTests {
 		assertEquals(eventsBefore + 1, outboxEvents.count());
 		assertTrue(payload.contains(fixture.userId().toString()));
 		assertTrue(payload.contains("SKU-123"));
-		assertTrue(payload.contains("CheckoutSessionSubmitted"));
+		assertTrue(payload.contains("OrderRequested"));
 		assertEquals(CartStatus.SUBMITTED, carts.findById(fixture.cartId()).orElseThrow().getStatus());
 	}
 

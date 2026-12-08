@@ -30,7 +30,7 @@ public class OutboxEventEntity {
 
 	@JdbcTypeCode(SqlTypes.JSON)
 	@Column(name = "payload", nullable = false, columnDefinition = "jsonb")
-	private CheckoutSessionSubmitted payload;
+	private OrderRequested payload;
 
 	@Column(name = "occurred_at", nullable = false)
 	private Instant occurredAt;
@@ -38,11 +38,14 @@ public class OutboxEventEntity {
 	@Column(nullable = false, length = 20)
 	private String status;
 
+	@Column(name = "published_at")
+	private Instant publishedAt;
+
 	protected OutboxEventEntity() {
 	}
 
 	public OutboxEventEntity(UUID eventId, String eventType, int schemaVersion, UUID checkoutSessionId,
-			CheckoutSessionSubmitted payload, Instant occurredAt) {
+			OrderRequested payload, Instant occurredAt) {
 		this.eventId = eventId;
 		this.eventType = eventType;
 		this.schemaVersion = schemaVersion;
@@ -68,7 +71,7 @@ public class OutboxEventEntity {
 		return checkoutSessionId;
 	}
 
-	public CheckoutSessionSubmitted getPayload() {
+	public OrderRequested getPayload() {
 		return payload;
 	}
 
@@ -78,5 +81,14 @@ public class OutboxEventEntity {
 
 	public String getStatus() {
 		return status;
+	}
+
+	public Instant getPublishedAt() {
+		return publishedAt;
+	}
+
+	public void markPublished(Instant publishedAt) {
+		this.status = "PUBLISHED";
+		this.publishedAt = publishedAt;
 	}
 }

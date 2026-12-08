@@ -1,15 +1,15 @@
 # Checkout Microservice — Implementation Plan
 
-**Status:** Proposed for review  
+**Status:** Current implementation plan  
 **Owner:** Checkout service  
 **Stack:** Spring Boot 4.2.0, Java 21, PostgreSQL  
-**Local containers:** Checkout and PostgreSQL only
+**Local containers:** Checkout, PostgreSQL, and Kafka
 
 ## Summary
 
-Build one Checkout service with user registration/login, JWT authentication, customer carts, and local checkout sessions. Save data in PostgreSQL. Define Checkout-owned events and persist them in an outbox so they can be sent later.
+Build one Checkout service with user registration/login, JWT authentication, customer carts, and local checkout sessions. Save data in PostgreSQL. Persist an `OrderRequested` event in the transactional outbox and publish it to Kafka for the Order team.
 
-Do not connect to Kafka, gRPC, Catalog, Order, Inventory, Payment, or Notification in this phase. Checkout owns its event meaning and payload. The future messaging platform owns event routing.
+Checkout connects only to Kafka for outgoing `OrderRequested` events. It does not call or implement the Order service, consumer, gRPC, Catalog, Inventory, Payment, or Notification.
 
 ## Scope
 
@@ -18,12 +18,12 @@ Do not connect to Kafka, gRPC, Catalog, Order, Inventory, Payment, or Notificati
 - JWT-protected customer identity, cart, and checkout APIs.
 - PostgreSQL persistence and Flyway migrations.
 - Cart submission into a local Checkout session.
-- Versioned Checkout event contract and transactional outbox.
+- Versioned `OrderRequested` event contract, transactional outbox, and Kafka publisher.
 - Automated tests and Docker setup.
 
 **Not included:**
 - Calls to or implementation of other services.
-- Kafka/gRPC runtime, event consumers, topics, retries, or delivery workers.
+- Kafka consumers, gRPC, Order APIs or lifecycle, and Inventory or Payment integrations.
 - Product or price lookup, stock reservation, shipping, order creation, payments, or notifications.
 - Refresh tokens, user roles, account recovery, or cloud deployment.
 
@@ -36,7 +36,7 @@ V1 does not collect shipping addresses or extra customer profile data. Add those
 - Use a layered flow: HTTP controller → application service → repository → PostgreSQL.
 - Controllers use request/response DTOs. Do not expose persistence entities.
 - The authenticated user ID comes from the verified JWT, never from a caller-supplied user ID.
-- Compose runs one PostgreSQL server and one dedicated Checkout database/user.
+- Compose runs Checkout, one PostgreSQL server with a dedicated Checkout database/user, and a single-node Kafka broker for local development.
 - A PostgreSQL server may host other services' databases later. Each service must have its own database and credentials. Do not let another service read or write Checkout tables. No other service is added to this Compose setup now.
 - Use Flyway for schema changes. Hibernate validates the schema; it does not update it automatically.
 
@@ -64,7 +64,7 @@ Use consistent error responses for invalid input, duplicate email, authenticatio
 - **Cart item:** cart ID, SKU, positive quantity. One row per SKU per cart.
 - **Checkout session:** UUID, user ID, source cart ID, status, creation time. A source cart can produce only one checkout session.
 - **Checkout item snapshot:** session ID, SKU, quantity. Captures what was submitted without copying another service's data.
-- **Outbox event:** event ID, event type, schema version, aggregate/session ID, JSON payload, creation time, and publication status. V1 stores events as pending; it does not publish them.
+- **Outbox event:** event ID, event type, schema version, aggregate/session ID, JSON payload, creation time, and publication status.
 
 Database safeguards:
 - Unique constraint on normalized email.
@@ -94,13 +94,13 @@ Cart state: `ACTIVE` → `SUBMITTED`. Checkout session state: `SUBMITTED`. Do no
 
 ## Event and outbox design
 
-Event name: `CheckoutSessionSubmitted`, version `1`. It records that Checkout created a local checkout session; it does not claim that an Order exists.
+Event name: `OrderRequested`, version `1`. It asks the Order team to create an order from a submitted Checkout session; Checkout does not create or track that Order.
 
-Payload: event ID, event type, schema version, UTC occurrence time, checkout ID, internal customer UUID, and SKU/quantity lines. Do not include email, passwords, JWTs, signing keys, or client-supplied prices.
+Payload: `eventId`, `eventType`, `schemaVersion`, UTC `occurredAt`, `checkoutSessionId`, internal `customerId`, and SKU/quantity `items`. The Kafka key is `checkoutSessionId`; the topic is `checkout-events`. Do not include email, passwords, JWTs, signing keys, or client-supplied prices.
 
-Save the outbox row in the same PostgreSQL transaction as the checkout session and cart transition. If checkout rolls back, the event row rolls back too. This closes the gap where the application could save checkout and then stop before recording its event.
+Save the outbox row in the same PostgreSQL transaction as the checkout session and cart transition. A scheduled publisher claims one pending row with `FOR UPDATE SKIP LOCKED`, waits for Kafka acknowledgement, and marks it published only after acknowledgement. Failed sends remain pending for a later retry. Delivery is at-least-once: the Order consumer must deduplicate by `eventId` and ensure at most one Order per `checkoutSessionId`.
 
-V1 defines and stores events only. There is no Kafka/gRPC connection, publisher, consumer, topic, retry worker, or delivery guarantee. Pending outbox rows remain available for a later transport adapter. Do not define inbound events until Checkout has a confirmed use-case and contract. Add delivery state, retries, and consumer deduplication when a transport is selected.
+Old demo rows with the former event type are left untouched and excluded from publishing. No backfill or destructive database reset is part of this change. Production Kafka is externally managed and configured through `KAFKA_BOOTSTRAP_SERVERS`; local Compose uses a single-node, non-production broker.
 
 ## Implementation phases
 
@@ -118,20 +118,20 @@ V1 defines and stores events only. There is no Kafka/gRPC connection, publisher,
 ### 3. Cart and checkout
 8. Implement owner-scoped cart read and item add/set/remove operations.
 9. Create active carts on first write. Lock the user's row during get-or-create; enforce one active cart with the PostgreSQL partial unique index.
-10. Implement checkout as one transaction: lock the cart row; check whether it is already submitted; return its existing session if so; otherwise validate the cart, create the session and item snapshot, mark the cart submitted, and save `CheckoutSessionSubmitted` to the outbox.
+10. Implement checkout as one transaction: lock the cart row; check whether it is already submitted; return its existing session if so; otherwise validate the cart, create the session and item snapshot, mark the cart submitted, and save `OrderRequested` to the outbox.
 11. Return the existing session for a repeated submission of the same cart. Implement owner-only checkout retrieval.
 
 ### 4. Containers and setup
 12. Add a multi-stage Java 21 Dockerfile with a non-root runtime user.
-13. Add Compose with only Checkout and PostgreSQL, a PostgreSQL health check, a named data volume, and a dedicated Checkout database/user.
+13. Add Compose with Checkout, PostgreSQL, and a local Kafka broker; gate Checkout startup on healthy dependencies.
 14. Add `.env.example`, ignore the real `.env` in `.gitignore`, and document startup, logs, stopping, and database reset. Do not include real credentials.
 
 ### 5. Tests and verification
 15. Test registration/login, password hashing, JWT access control, validation, and generic login failure.
 16. Test owner isolation, concurrent active-cart creation, checkout snapshot persistence, retry returning the same session, and duplicate concurrent submission.
-17. Test outbox atomicity: successful checkout stores one correctly versioned event with the internal customer UUID; rollback stores none. Use PostgreSQL Testcontainers for database behavior.
+17. Test outbox atomicity and `OrderRequested` contract; verify publisher key, acknowledgement, and retry behavior. Use PostgreSQL Testcontainers for database behavior.
 18. Run `mvnw.cmd test` and `mvnw.cmd package`; validate with `docker compose config`; smoke-test register → login → cart update → checkout → retry → retrieve session.
-19. Confirm Compose starts only Checkout and PostgreSQL, data survives restart, and no Kafka/gRPC or service connections were added.
+19. Confirm Compose starts Checkout, PostgreSQL, and Kafka; data survives PostgreSQL restarts; and no Order consumer or downstream service connections were added.
 
 ## Acceptance criteria
 
@@ -142,20 +142,23 @@ V1 defines and stores events only. There is no Kafka/gRPC connection, publisher,
 - Customers cannot access each other's carts or checkout sessions.
 - One user cannot acquire two active carts, including under concurrent requests.
 - Repeating checkout submission returns the same session; it does not create a second session.
-- Checkout state and `CheckoutSessionSubmitted` outbox row commit or roll back together.
-- No order, payment, stock reservation, or event delivery is claimed.
-- Compose starts only Checkout and PostgreSQL. The database server is ready for future separate service databases without sharing Checkout data.
+- Checkout state and `OrderRequested` outbox row commit or roll back together.
+- Kafka publication waits for acknowledgement before marking an outbox row published; failed sends remain retryable.
+- The publisher can deliver duplicates after a crash between Kafka acknowledgement and database commit; the Order consumer must deduplicate.
+- Checkout does not claim that an Order exists, that stock is reserved, or that payment is complete.
+- Compose starts Checkout, PostgreSQL, and a local Kafka broker. Production Kafka credentials and topic provisioning are owned by deployment configuration.
 
 ## Decisions confirmed
 
-- Use `CheckoutSessionSubmitted`. It means a local Checkout session was saved, not that an Order exists.
+- Use `OrderRequested` to hand submitted Checkout session data to the Order team; Checkout does not own Order lifecycle.
 - Include the internal customer UUID in the event. Do not include email or other profile details.
 - Keep shipping addresses and additional customer profile data out of v1.
 - Use Java 21 for Maven compilation and the container runtime.
 
 ## Deferred
 
-- Kafka or another event transport and its publisher, retries, delivery guarantees, and operational monitoring.
+- Order's consumer, deduplication implementation, and Order lifecycle.
+- Production topic provisioning, Kafka security credentials, and publisher metrics/alerting.
 - gRPC contracts and clients/servers.
 - Event consumers and their duplicate-delivery handling.
 - Integrations with Catalog, Order, Inventory, Payment, and Notification.
