@@ -1,6 +1,6 @@
 # Checkout Service Plan
 
-**Status:** For review  
+**Status:** Current implementation direction  
 **Service:** Checkout  
 **Java:** 21  
 **Framework:** Spring Boot 4.2.0  
@@ -8,7 +8,7 @@
 
 ## 1. Purpose
 
-Build one Checkout service.
+Build one Checkout service that records checkout state and publishes a versioned `OrderRequested` event to Kafka for the Order team.
 
 The service must:
 - Register users.
@@ -16,11 +16,11 @@ The service must:
 - Protect requests with JSON Web Tokens (JWTs).
 - Store each user's cart.
 - Save a checkout session when a user submits a cart.
-- Save an event for later delivery.
-- Run in a container with PostgreSQL.
+- Save each event in a transactional outbox and publish it to Kafka after checkout commits.
+- Run in containers with PostgreSQL and a local Kafka broker.
 
-Do not connect to other services in this version.
-Do not add Kafka or gRPC in this version.
+Do not implement the Order consumer or connect Checkout to other services.
+Production uses externally managed Kafka; local Compose uses a single-node development broker.
 
 ## 2. Terms
 
@@ -39,14 +39,14 @@ Do not add Kafka or gRPC in this version.
 - Cart read, add, update, and remove actions.
 - Checkout-session creation and read actions.
 - PostgreSQL storage and Flyway database changes.
-- The `CheckoutSessionSubmitted` event.
-- A database outbox for events.
+- The `OrderRequested` event.
+- A database outbox and Kafka producer for that event.
 - Tests and local container setup.
 
 ### Do not include
 
-- Connections to Catalog, Order, Inventory, Payment, or Notification.
-- Kafka or gRPC clients, servers, topics, or event handlers.
+- Calls to Order, Catalog, Inventory, Payment, or Notification services.
+- The Order consumer, order lifecycle, gRPC, and downstream event handlers.
 - Product or price lookup.
 - Stock checks or stock reservation.
 - Shipping data or extra customer profile data.
@@ -75,7 +75,7 @@ Use these rules:
 - Use Flyway to create and change the database schema.
 - Make Hibernate check the schema. Do not let Hibernate change it.
 
-Run one PostgreSQL server in Docker Compose.
+Run one PostgreSQL server and a single-node Kafka broker in Docker Compose.
 Create one Checkout database and one Checkout database user.
 
 A PostgreSQL server can host databases for other services later.
@@ -174,11 +174,11 @@ Both requests must return the same checkout session.
 
 ## 9. Event and outbox
 
-Use the event name `CheckoutSessionSubmitted`.
+Use the event name `OrderRequested`.
 Use event version `1`.
 
-The event means that Checkout saved a checkout session.
-The event does not mean that an order exists.
+The event asks Order to create an order from a submitted checkout session.
+Checkout does not create or track that order.
 
 Include these event fields:
 - Event UUID.
@@ -193,12 +193,9 @@ Do not include passwords, JWTs, signing keys, or prices from the user.
 
 Save the outbox event in the same transaction as the checkout session.
 If the transaction fails, do not save the event.
-This keeps the checkout data and event data together.
+The publisher locks one pending row at a time, waits for Kafka acknowledgement, and marks it published only after acknowledgement. Failed sends remain pending for retry.
 
-Keep outbox events pending in this version.
-Do not send them to Kafka or another service.
-Do not add an event sender, event receiver, topic, retry job, or delivery promise.
-Add those parts after the team selects an event transport.
+Delivery is at-least-once. The Order consumer must deduplicate by `eventId` and ensure at most one order per `checkoutSessionId`. Old demo rows with the former event type are left untouched and excluded from publishing; do not backfill them or reset the database automatically.
 
 ## 10. Build steps
 
@@ -232,8 +229,8 @@ Add those parts after the team selects an event transport.
 
 18. Add a multi-stage Java 21 Dockerfile.
 19. Run the application as a non-root user in the final image.
-20. Add Docker Compose with only Checkout and PostgreSQL.
-21. Add a database health check and a named data volume.
+20. Add Docker Compose with Checkout, PostgreSQL, and a local Kafka broker.
+21. Add PostgreSQL and Kafka health checks with named data volumes.
 22. Use a separate Checkout database and database user.
 23. Add `.env.example`. Add `.env` to `.gitignore`.
 24. Document how to start, stop, view logs, and reset the local database.
@@ -248,11 +245,12 @@ Add those parts after the team selects an event transport.
 30. Test checkout rollback. Confirm that the database does not keep a checkout or outbox event.
 31. Test successful checkout. Confirm that the checkout and event both exist.
 32. Use PostgreSQL Testcontainers for database tests.
-33. Run `mvnw.cmd test` and `mvnw.cmd package`.
-34. Check the Compose file with `docker compose config`.
-35. Start the containers and test registration, login, cart update, checkout, retry, and session read.
-36. Restart the containers. Confirm that PostgreSQL keeps the data.
-37. Confirm that no Kafka, gRPC, or other service connection exists.
+33. Test publisher key, acknowledgement, failure retry, and outbox state.
+34. Run `mvnw.cmd test` and `mvnw.cmd package`.
+35. Check the Compose file with `docker compose config`.
+36. Start the containers and test registration, login, cart update, checkout, retry, session read, and Kafka event publication.
+37. Restart the containers. Confirm that PostgreSQL keeps the data.
+38. Confirm that no Order consumer, gRPC, or downstream service connection exists.
 
 ## 11. Acceptance checks
 
@@ -266,16 +264,18 @@ The work is complete when:
 - Concurrent requests do not create two active carts.
 - Repeated checkout requests with the same `cartId` return the same session.
 - Checkout and its outbox event save or fail together.
-- The event has version 1 and the agreed fields.
-- Docker Compose starts only Checkout and PostgreSQL.
+- The `OrderRequested` event has version 1 and the agreed fields.
+- Kafka acknowledgement happens before an outbox row is marked published.
+- Docker Compose starts Checkout, PostgreSQL, and local Kafka.
 - PostgreSQL data stays after a container restart.
-- No other service or event transport is connected.
+- Local Kafka messages stay in its named volume after a container restart.
+- No Order consumer or other downstream service is implemented.
 
 ## 12. Decisions for this version
 
 - Use Java 21 for Maven and Docker.
-- Use `CheckoutSessionSubmitted` for the event name.
+- Use `OrderRequested` for the event name and topic `checkout-events`, keyed by `checkoutSessionId`.
 - Include the internal customer UUID in the event. Do not include email.
 - Do not collect shipping addresses or extra customer data.
-- Save events in the outbox. Do not send them in this version.
+- Save events in the outbox and publish them to Kafka with at-least-once delivery.
 - Use a separate database and database user for each service.

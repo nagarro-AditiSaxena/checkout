@@ -2,7 +2,7 @@
 
 ## Summary
 
-Checkout is a Java 21 Spring Boot 4.2.0 service built with Maven. It uses PostgreSQL, Spring Data JPA, Flyway, and stateless JWT authentication. Docker Compose runs the service and PostgreSQL together.
+Checkout is a Java 21 Spring Boot 4.2.0 service built with Maven. It uses PostgreSQL, Spring Data JPA, Flyway, stateless JWT authentication, and Spring Kafka for outgoing `OrderRequested` events. Docker Compose runs the service, PostgreSQL, and a local Kafka broker.
 
 ## 1) Runtime Summary
 
@@ -21,6 +21,7 @@ Checkout is a Java 21 Spring Boot 4.2.0 service built with Maven. It uses Postgr
 | Spring Data JPA | 4.2.0 parent-managed | ORM and repository access | [pom.xml](../../pom.xml), [UserRepository.java](../../src/main/java/com/example/checkout/persistence/UserRepository.java) |
 | Spring Security and OAuth2 Resource Server | 4.2.0 parent-managed | Stateless security and JWT validation | [pom.xml](../../pom.xml), [SecurityConfiguration.java](../../src/main/java/com/example/checkout/security/SecurityConfiguration.java) |
 | Spring Validation | 4.2.0 parent-managed | Request DTO validation | [pom.xml](../../pom.xml), [RegisterRequest.java](../../src/main/java/com/example/checkout/auth/RegisterRequest.java) |
+| Spring Kafka | 4.2.0 parent-managed | Publish versioned outbox events to Kafka | [pom.xml](../../pom.xml), [OutboxEventPublisher.java](../../src/main/java/com/example/checkout/checkout/OutboxEventPublisher.java) |
 | PostgreSQL JDBC driver | Version managed by Spring Boot parent | Runtime database driver | [pom.xml](../../pom.xml) |
 | Spring Boot Flyway starter and Flyway PostgreSQL support | 4.2.0 parent-managed / parent-managed | Versioned schema migrations | [pom.xml](../../pom.xml), [V1__create_checkout_schema.sql](../../src/main/resources/db/migration/V1__create_checkout_schema.sql) |
 
@@ -34,7 +35,7 @@ The POM does not pin the resolved versions of individual managed libraries. [TOD
 | JUnit Jupiter and Mockito | Unit/service tests | [AuthServiceTests.java](../../src/test/java/com/example/checkout/auth/AuthServiceTests.java), [CartServiceTests.java](../../src/test/java/com/example/checkout/cart/CartServiceTests.java) |
 | Testcontainers 1.21.4 | PostgreSQL integration and migration tests | [pom.xml](../../pom.xml), [CheckoutFlowIntegrationTests.java](../../src/test/java/com/example/checkout/CheckoutFlowIntegrationTests.java) |
 | Spring Boot DevTools | Optional local runtime support | [pom.xml](../../pom.xml) |
-| Docker Compose | Local service/database orchestration | [compose.yaml](../../compose.yaml), [HELP.md](../../HELP.md) |
+| Docker Compose | Local service, database, and Kafka orchestration | [compose.yaml](../../compose.yaml), [HELP.md](../../HELP.md) |
 
 No formatter, linter, or CI pipeline configuration was detected. [TODO] Add or document these if required by the project.
 
@@ -55,6 +56,7 @@ The documented Windows test command is `mvnw.cmd test`; the project also documen
 - Required by the application: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and `JWT_SECRET`.
 - Optional application values: `JWT_ISSUER` defaults to `https://checkout.local`; `JWT_ACCESS_TOKEN_TTL_SECONDS` defaults to `900`.
 - Compose obtains `DB_PASSWORD` and `JWT_SECRET` from `.env`; it supplies `DB_URL` and `DB_USERNAME` to the app container. `CHECKOUT_PORT` defaults to `8081`.
+- Kafka uses `KAFKA_BOOTSTRAP_SERVERS` (default `localhost:9092` outside Compose); Compose sets it to `kafka:9092`. `CHECKOUT_KAFKA_TOPIC` defaults to `checkout-events`.
 - Runtime constraints: Java 21, PostgreSQL 17, app port 8081 in-container. Compose publishes the app port but does not publish PostgreSQL to the host. See [Dockerfile](../../Dockerfile) and [compose.yaml](../../compose.yaml).
 
 ## 6) Evidence
