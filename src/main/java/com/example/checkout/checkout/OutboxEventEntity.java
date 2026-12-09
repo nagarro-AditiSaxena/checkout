@@ -41,6 +41,18 @@ public class OutboxEventEntity {
 	@Column(name = "published_at")
 	private Instant publishedAt;
 
+	@Column(nullable = false)
+	private int attempts;
+
+	@Column(name = "next_attempt_at", nullable = false)
+	private Instant nextAttemptAt;
+
+	@Column(name = "last_attempt_at")
+	private Instant lastAttemptAt;
+
+	@Column(name = "last_error", length = 1000)
+	private String lastError;
+
 	protected OutboxEventEntity() {
 	}
 
@@ -53,6 +65,7 @@ public class OutboxEventEntity {
 		this.payload = payload;
 		this.occurredAt = occurredAt;
 		this.status = "PENDING";
+		this.nextAttemptAt = occurredAt;
 	}
 
 	public UUID getEventId() {
@@ -87,8 +100,41 @@ public class OutboxEventEntity {
 		return publishedAt;
 	}
 
+	public int getAttempts() {
+		return attempts;
+	}
+
+	public Instant getNextAttemptAt() {
+		return nextAttemptAt;
+	}
+
+	public Instant getLastAttemptAt() {
+		return lastAttemptAt;
+	}
+
+	public String getLastError() {
+		return lastError;
+	}
+
 	public void markPublished(Instant publishedAt) {
 		this.status = "PUBLISHED";
 		this.publishedAt = publishedAt;
+		this.attempts++;
+		this.lastAttemptAt = publishedAt;
+		this.lastError = null;
+	}
+
+	public void recordFailure(Instant failedAt, String error, Instant nextAttemptAt) {
+		this.attempts++;
+		this.lastAttemptAt = failedAt;
+		this.lastError = error;
+		this.nextAttemptAt = nextAttemptAt;
+	}
+
+	public void markFailed(Instant failedAt, String error) {
+		this.status = "FAILED";
+		this.attempts++;
+		this.lastAttemptAt = failedAt;
+		this.lastError = error;
 	}
 }
